@@ -8,6 +8,8 @@ export interface StatusBarProps {
   branch?: string
   lastCostUsd?: number
   connected: boolean
+  /** Context-window meter, e.g. "42.3k/200k 21%" (omitted until first turn). */
+  contextMeter?: string
 }
 
 const MODE_LABEL: Record<StatusBarProps['mode'], string> = {
@@ -17,19 +19,23 @@ const MODE_LABEL: Record<StatusBarProps['mode'], string> = {
   edits: 'accept-edits',
 }
 
-export function StatusBar({ mode, model, branch, lastCostUsd, connected }: StatusBarProps): React.ReactElement {
-  const dot = connected ? c.success(glyphs.dot) : c.error(glyphs.dot)
-  const left = [
-    c.accentBold(`${glyphs.chevron}${glyphs.chevron}`),
-    c.accent(`${MODE_LABEL[mode]} mode`),
-    c.dim(glyphs.bullet),
-    c.text(model),
-    branch ? c.dim(`${glyphs.bullet} ${branch}`) : '',
-    typeof lastCostUsd === 'number' ? c.dim(`${glyphs.bullet} $${lastCostUsd.toFixed(4)}`) : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
-  const right = c.dim(`${dot} ${connected ? 'live' : 'offline'} ${glyphs.bullet} /help ${glyphs.bullet} ctrl+c exit`)
+export function StatusBar({ mode, model, branch, lastCostUsd, connected, contextMeter }: StatusBarProps): React.ReactElement {
+  const sep = c.faint(`  ${glyphs.mdot}  `)
+  const dot = connected ? c.success(glyphs.dot) : c.warn(glyphs.ring)
+  const left =
+    c.pill(` ${MODE_LABEL[mode]} `) +
+    '  ' +
+    c.text(model) +
+    (branch ? sep + c.dim(branch) : '') +
+    (contextMeter ? sep + c.accentSoft(contextMeter) : '') +
+    (typeof lastCostUsd === 'number' ? sep + c.dim(`$${lastCostUsd.toFixed(4)}`) : '')
+  const right =
+    `${dot} ` +
+    c.dim(connected ? 'live' : 'offline') +
+    sep +
+    c.dim('/help') +
+    sep +
+    c.dim('ctrl+c exit')
   return (
     <Box justifyContent="space-between">
       <Text>{left}</Text>

@@ -5,10 +5,12 @@ import { ControlChannel } from './claude/controlChannel.js'
 import { EventNormalizer, type AppEvent } from './claude/events.js'
 import { ClaudeProcess, type ClaudeProcessOptions } from './claude/process.js'
 import {
+  type ContentBlock,
   type ControlResponseMessage,
   buildAllowResponse,
   buildControlSuccess,
   buildDenyResponse,
+  buildImageBlock,
 } from './claude/protocol.js'
 import { type CommandContext, dispatch, helpText, isSlash } from './commands/registry.js'
 import { getRepoContext, gitDiff } from './repo/context.js'
@@ -24,8 +26,30 @@ import { StreamingMessage } from './ui/Message.js'
 import { WelcomeBanner } from './ui/WelcomeBanner.js'
 import { c, glyphs } from './ui/theme.js'
 import type { Item } from './ui/types.js'
-import { MODEL_ALIASES, modelLabel } from './util/models.js'
+import { MODEL_CHOICES, modelLabel } from './util/models.js'
 import { redact } from './util/redact.js'
+import {
+  type ClipboardImage,
+  copyText,
+  extractImagePaths,
+  formatBytes,
+  getClipboardImage,
+  readImageFile,
+  readImageFromToken,
+} from './util/clipboard.js'
+import {
+  type UsageTotals,
+  addUsage,
+  contextWindowFor,
+  emptyUsage,
+  formatMeter,
+  formatStats,
+  formatTokens,
+} from './util/usage.js'
+import { verbFor } from './util/toolVerbs.js'
+import { type Todo, parseTodos } from './util/todos.js'
+import { TodoPanel } from './ui/TodoPanel.js'
+import { basename } from 'node:path'
 
 export type Mode = 'auto' | 'safe' | 'plan' | 'edits'
 
@@ -60,6 +84,22 @@ interface Pending {
   input: Record<string, unknown>
 }
 
+/** A staged image, held until the next user turn is sent. Carries the base64. */
+interface Attachment {
+  id: string
+  label: string
+  mediaType: string
+  base64: string
+  bytes: number
+}
+
+/** A user turn submitted while busy, held until the current turn finishes. */
+interface QueuedTurn {
+  id: string
+  text: string
+  attachments: Attachment[]
+}
+
 type Overlay =
   | { kind: 'none' }
   | { kind: 'model' }
@@ -81,6 +121,11 @@ export function App(props: AppProps): React.ReactElement {
   const [lastCost, setLastCost] = useState<number | undefined>(undefined)
   const [turnStart, setTurnStart] = useState(0)
   const [overlay, setOverlay] = useState<Overlay>({ kind: 'none' })
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [usage, setUsage] = useState<UsageTotals>(emptyUsage)
+  const [activeTool, setActiveTool] = useState<string | undefined>(undefined)
+  const [todos, setTodos] = useState<Todo[]>([])
+  const [queue, setQueue] = useState<QueuedTurn[]>([])
 
   // Refs for values read inside stable callbacks / input handlers.
   const procRef = useRef<ClaudeProcess | null>(null)
@@ -94,10 +139,16 @@ export function App(props: AppProps): React.ReactElement {
   const idRef = useRef(0)
   const historyRef = useRef<string[]>([])
   const histIdxRef = useRef(0)
+  const attachmentsRef = useRef<Attachment[]>([])
+  const usageRef = useRef<UsageTotals>(emptyUsage())
+  const queueRef = useRef<QueuedTurn[]>([])
 
   busyRef.current = busy
   pendingRef.current = pending
   modeRef.current = mode
+  attachmentsRef.current = attachments
+  usageRef.current = usage
+  queueRef.current = queue
 
   const nextId = () => `i${idRef.current++}`
   const addItem = useCallback((item: Item) => setItems((prev) => [...prev, item]), [])
@@ -129,6 +180,9 @@ export function App(props: AppProps): React.ReactElement {
           return
         case 'tool_use':
           setStreaming('')
+          setActiveTool(ev.name)
+          // TodoWrite drives a live pinned panel rather than a scrollback card.
+          if (ev.name === 'TodoWrite') setTodos(parseTodos(ev.input))
           addItem({ kind: 'tool', id: nextId(), toolUseId: ev.id, name: ev.name, input: ev.input })
           return
         case 'tool_result':
@@ -151,6 +205,7 @@ export function App(props: AppProps): React.ReactElement {
           const tokens =
             (Number(usage.input_tokens) || 0) + (Number(usage.output_tokens) || 0) || undefined
           if (typeof ev.costUsd === 'number') setLastCost(ev.costUsd)
+          setUsage((u) => addUsage(u, ev.usage, ev.costUsd))
           addItem({
             kind: 'result',
             id: nextId(),
@@ -165,6 +220,7 @@ export function App(props: AppProps): React.ReactElement {
         }
         case 'turn_end':
           setBusy(false)
+          setActiveTool(undefined)
           return
         case 'notice':
           addNotice(ev.level, ev.text)
@@ -253,21 +309,100 @@ export function App(props: AppProps): React.ReactElement {
   }, [])
 
   const sendTurn = useCallback(
-    (text: string) => {
-      addItem({ kind: 'user', id: nextId(), text })
-      historyRef.current.push(text)
-      histIdxRef.current = historyRef.current.length
+    (text: string, atts: Attachment[] = []) => {
+      const metas = atts.map((a) => ({ label: a.label, mediaType: a.mediaType, bytes: a.bytes }))
+      addItem({ kind: 'user', id: nextId(), text, attachments: metas.length ? metas : undefined })
+      if (text) {
+        historyRef.current.push(text)
+        histIdxRef.current = historyRef.current.length
+      }
       setStreaming('')
       setBusy(true)
+      busyRef.current = true // synchronous guard so a rapid 2nd submit enqueues
       setTurnStart(Date.now())
-      procRef.current?.writeUserTurn(text)
+      if (atts.length) {
+        // Images first, then the prompt text — the order Claude Code uses.
+        const blocks: ContentBlock[] = atts.map((a) => buildImageBlock(a.mediaType, a.base64))
+        if (text) blocks.push({ type: 'text', text })
+        procRef.current?.writeUserTurn(blocks)
+      } else {
+        procRef.current?.writeUserTurn(text)
+      }
+      setAttachments([])
     },
     [addItem],
+  )
+
+  // Send now if idle; otherwise queue the turn and drain it on turn_end. Mirrors
+  // the reference agent's "messages queue and process in order" behavior — the
+  // claude CLI gets one turn at a time, so we serialize here.
+  const dispatchTurn = useCallback(
+    (text: string, atts: Attachment[]) => {
+      if (busyRef.current) {
+        setQueue((q) => [...q, { id: `q${idRef.current++}`, text, attachments: atts }])
+        setAttachments([]) // atts already captured into the queued turn
+        addNotice('info', `queued ${glyphs.mdot} sends when the current turn finishes`)
+      } else {
+        sendTurn(text, atts)
+      }
+    },
+    [sendTurn, addNotice],
+  )
+
+  // Drain one queued turn whenever we become idle.
+  useEffect(() => {
+    if (busy || queue.length === 0) return
+    const next = queue[0]
+    if (!next) return
+    setQueue((q) => q.slice(1))
+    sendTurn(next.text, next.attachments)
+  }, [busy, queue, sendTurn])
+
+  // ── Image attachments ──────────────────────────────────────────────────────
+  const stageImage = useCallback((label: string, img: ClipboardImage) => {
+    setAttachments((prev) => [
+      ...prev,
+      { id: `att${idRef.current++}`, label, mediaType: img.mediaType, base64: img.base64, bytes: img.bytes },
+    ])
+  }, [])
+
+  const doPasteImage = useCallback(() => {
+    getClipboardImage()
+      .then((img) => {
+        if (!img) {
+          const linuxHint = process.platform === 'linux' ? ' (need xclip or wl-paste)' : ''
+          const vscodeHint =
+            process.env.TERM_PROGRAM === 'vscode'
+              ? " — VS Code's terminal intercepts ⌃V; paste the file then press enter, or drag the file in"
+              : ''
+          addNotice('warn', `no image in clipboard${linuxHint}${vscodeHint}`)
+          return
+        }
+        const ext = img.mediaType.split('/')[1] ?? 'png'
+        stageImage(`clipboard.${ext}`, img)
+        addNotice('info', `attached image ${glyphs.bullet} ${formatBytes(img.bytes)} ${glyphs.bullet} ${img.mediaType}`)
+      })
+      .catch(() => addNotice('warn', 'could not read clipboard image'))
+  }, [addNotice, stageImage])
+
+  const doAttachImage = useCallback(
+    (path: string) => {
+      const img = readImageFile(path, props.cwd)
+      if (!img) {
+        addNotice('warn', `not a readable image (or too large): ${path}`)
+        return
+      }
+      stageImage(basename(path), img)
+      addNotice('info', `attached ${basename(path)} ${glyphs.bullet} ${formatBytes(img.bytes)}`)
+    },
+    [addNotice, stageImage, props.cwd],
   )
 
   const doInterrupt = useCallback(() => {
     const chan = chanRef.current
     if (!chan) return
+    // Interrupt cancels pending work — drop any queued turns too.
+    if (queueRef.current.length) setQueue([])
     addNotice('warn', 'interrupting…')
     chan.interrupt().catch(() => {
       // CLI doesn't support control-interrupt in -p: respawn with --resume.
@@ -368,8 +503,36 @@ export function App(props: AppProps): React.ReactElement {
         const path = exportTranscript(props.cwd, items, { sessionId: sessionIdRef.current, model: statusModel })
         addNotice('info', `exported → ${path}`)
       },
+      pasteImage: () => doPasteImage(),
+      attachImage: (p) => doAttachImage(p),
+      cost: () => {
+        const u = usageRef.current
+        addNotice('info', `cost: $${u.costUsd.toFixed(4)} ${glyphs.bullet} ${u.turns} turn${u.turns === 1 ? '' : 's'}`)
+      },
+      stats: () => addNotice('info', formatStats(usageRef.current)),
+      context: () => {
+        const u = usageRef.current
+        const limit = contextWindowFor(statusModel)
+        if (u.lastContextTokens === 0) {
+          addNotice('info', 'context: no turns yet')
+          return
+        }
+        addNotice('info', `context: ${formatMeter(u.lastContextTokens, limit)} ${glyphs.bullet} ${formatTokens(u.lastContextTokens)} of ${formatTokens(limit)} tokens`)
+      },
+      copyLast: () => {
+        const last = [...items].reverse().find((it) => it.kind === 'assistant') as
+          | { kind: 'assistant'; text: string }
+          | undefined
+        if (!last || !last.text.trim()) {
+          addNotice('warn', 'nothing to copy yet')
+          return
+        }
+        copyText(last.text).then((ok) =>
+          addNotice(ok ? 'info' : 'warn', ok ? 'copied last reply to clipboard' : 'no clipboard tool available'),
+        )
+      },
     }),
-    [addItem, addNotice, doInterrupt, exit, items, props.cwd, startEngine, statusModel],
+    [addItem, addNotice, doInterrupt, doAttachImage, doPasteImage, exit, items, props.cwd, startEngine, statusModel],
   )
 
   const openResumePicker = useCallback(() => {
@@ -385,8 +548,7 @@ export function App(props: AppProps): React.ReactElement {
     (value: string) => {
       const v = value.trim()
       setInput('')
-      if (!v) return
-      if (isSlash(v)) {
+      if (v && isSlash(v)) {
         // Arg-less /model and /resume open a keyboard picker for a nicer UX.
         const parts = v.slice(1).split(/\s+/)
         const head = parts[0]?.toLowerCase()
@@ -402,31 +564,58 @@ export function App(props: AppProps): React.ReactElement {
         dispatch(v, ctx)
         return
       }
-      sendTurn(v)
+      // Pull any pasted/dragged image file paths out of the text into attachments,
+      // then combine with whatever was already staged (clipboard / /attach).
+      // readImageFromToken is async because a bare filename (the VS Code paste
+      // case) is resolved against the clipboard's file path.
+      const { paths, rest } = extractImagePaths(v)
+      const text = paths.length ? rest : v
+      void Promise.all(paths.map((p) => readImageFromToken(p, props.cwd))).then((imgs) => {
+        const fresh: Attachment[] = []
+        imgs.forEach((img, i) => {
+          if (img)
+            fresh.push({
+              id: `att${idRef.current++}`,
+              label: basename(paths[i] ?? 'image'),
+              mediaType: img.mediaType,
+              base64: img.base64,
+              bytes: img.bytes,
+            })
+          else addNotice('warn', `skipped (not a readable image): ${paths[i]}`)
+        })
+        const atts = [...attachmentsRef.current, ...fresh]
+        if (!text && atts.length === 0) return
+        dispatchTurn(text, atts)
+      })
     },
-    [ctx, sendTurn, openResumePicker],
+    [ctx, dispatchTurn, openResumePicker, addNotice, props.cwd],
   )
 
-  // Esc → interrupt; ↑/↓ → prompt history. Pickers / PermissionPrompt own input
-  // while they're up (gated via isActive), so keys don't double-fire.
+  // Prompt history recall. Invoked by MultilineInput when ↑/↓ reach the buffer
+  // edge (so cursor movement within a multiline draft takes precedence).
+  const historyPrev = useCallback(() => {
+    const h = historyRef.current
+    if (!h.length) return
+    histIdxRef.current = Math.max(0, histIdxRef.current - 1)
+    setInput(h[histIdxRef.current] ?? '')
+  }, [])
+  const historyNext = useCallback(() => {
+    const h = historyRef.current
+    if (!h.length) return
+    histIdxRef.current = Math.min(h.length, histIdxRef.current + 1)
+    setInput(histIdxRef.current >= h.length ? '' : (h[histIdxRef.current] ?? ''))
+  }, [])
+
+  // Esc → interrupt; Ctrl+V → paste image. Text editing & history live in
+  // MultilineInput. Pickers / PermissionPrompt own input while up (gated below).
   const inputActive = !pending && overlay.kind === 'none'
   useInput(
-    (_inputChar, key) => {
+    (ch, key) => {
       if (key.escape) {
         if (busyRef.current) doInterrupt()
         return
       }
-      if (key.upArrow) {
-        const h = historyRef.current
-        if (!h.length) return
-        histIdxRef.current = Math.max(0, histIdxRef.current - 1)
-        setInput(h[histIdxRef.current] ?? '')
-      } else if (key.downArrow) {
-        const h = historyRef.current
-        if (!h.length) return
-        histIdxRef.current = Math.min(h.length, histIdxRef.current + 1)
-        setInput(histIdxRef.current >= h.length ? '' : (h[histIdxRef.current] ?? ''))
-      }
+      if (key.ctrl && (ch === 'v' || ch === '\x16')) doPasteImage()
     },
     { isActive: inputActive },
   )
@@ -434,7 +623,12 @@ export function App(props: AppProps): React.ReactElement {
   const repo = useMemo(() => getRepoContext(props.cwd), [props.cwd])
 
   const modelItems: SelectItem<string>[] = useMemo(
-    () => MODEL_ALIASES.map((m) => ({ value: m, label: m, hint: m === statusModel ? 'current' : undefined })),
+    () =>
+      MODEL_CHOICES.map((m) => {
+        const ctx = m.contextTokens >= 1_000_000 ? '1M ctx' : `${Math.round(m.contextTokens / 1000)}k ctx`
+        const current = m.value === statusModel || modelLabel(statusModel) === modelLabel(m.value)
+        return { value: m.value, label: m.label, hint: current ? `current · ${ctx}` : ctx }
+      }),
     [statusModel],
   )
 
@@ -459,7 +653,7 @@ export function App(props: AppProps): React.ReactElement {
               cwd={props.cwd}
             />
           ) : (
-            <ItemView key={entry.item.id || `e${i}`} item={entry.item} />
+            <ItemView key={entry.item.id || `e${i}`} item={entry.item} cwd={props.cwd} />
           )
         }
       </Static>
@@ -467,7 +661,21 @@ export function App(props: AppProps): React.ReactElement {
       {streaming ? <StreamingMessage text={streaming} /> : null}
       {busy ? (
         <Box marginTop={1}>
-          <Spinner startedAt={turnStart} />
+          <Spinner startedAt={turnStart} label={verbFor(activeTool)} />
+        </Box>
+      ) : null}
+
+      <TodoPanel todos={todos} />
+
+      {queue.length > 0 ? (
+        <Box flexDirection="column" paddingX={1} marginTop={1}>
+          <Text>{c.accentSoft(`${glyphs.pointer} queued `) + c.faint(`(${queue.length})`)}</Text>
+          {queue.map((q) => (
+            <Text key={q.id}>
+              {c.faint('  ') +
+                c.dim(q.text ? (q.text.length > 72 ? `${q.text.slice(0, 72)}${glyphs.ellipsis}` : q.text) : '(image)')}
+            </Text>
+          ))}
         </Box>
       ) : null}
 
@@ -499,7 +707,17 @@ export function App(props: AppProps): React.ReactElement {
         />
       ) : (
         <Box marginTop={1} flexDirection="column">
-          <InputBox value={input} onChange={setInput} onSubmit={onSubmit} busy={busy} />
+          <InputBox
+            value={input}
+            onChange={setInput}
+            onSubmit={onSubmit}
+            busy={busy}
+            width={width}
+            focus={inputActive}
+            onHistoryUp={historyPrev}
+            onHistoryDown={historyNext}
+            attachments={attachments.map((a) => ({ label: a.label, mediaType: a.mediaType, bytes: a.bytes }))}
+          />
         </Box>
       )}
 
@@ -510,11 +728,16 @@ export function App(props: AppProps): React.ReactElement {
           branch={repo.branch}
           lastCostUsd={lastCost}
           connected={connected}
+          contextMeter={
+            usage.lastContextTokens > 0
+              ? formatMeter(usage.lastContextTokens, contextWindowFor(statusModel))
+              : undefined
+          }
         />
       </Box>
       {!connected ? (
         <Box>
-          <Text>{c.dim(`${glyphs.bar} connecting to claude ${glyphs.ellipsis}`)}</Text>
+          <Text>{c.warn(`${glyphs.ring} `) + c.dim(`connecting to claude ${glyphs.ellipsis}`)}</Text>
         </Box>
       ) : null}
     </Box>

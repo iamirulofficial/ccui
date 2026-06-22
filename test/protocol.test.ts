@@ -4,6 +4,7 @@ import {
   buildControlRequest,
   buildControlSuccess,
   buildDenyResponse,
+  buildImageBlock,
   buildUserTurn,
   isAssistant,
   isControlRequest,
@@ -66,6 +67,21 @@ describe('buildUserTurn', () => {
   it('accepts content-block arrays', () => {
     const blocks = [{ type: 'text', text: 'hi' }]
     expect(buildUserTurn(blocks).message.content).toBe(blocks)
+  })
+})
+
+describe('buildImageBlock', () => {
+  it('frames a base64 image as an Anthropic image content block', () => {
+    expect(buildImageBlock('image/png', 'AAAA')).toEqual({
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: 'AAAA' },
+    })
+  })
+  it('composes into a multimodal user turn (images then text)', () => {
+    const turn = buildUserTurn([buildImageBlock('image/jpeg', 'ZZ'), { type: 'text', text: 'what is this?' }])
+    const content = turn.message.content as Array<{ type: string }>
+    expect(content[0]?.type).toBe('image')
+    expect(content[1]?.type).toBe('text')
   })
 })
 

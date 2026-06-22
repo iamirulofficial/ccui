@@ -12,8 +12,10 @@ import chalk from 'chalk'
 export const COLORS = {
   accent: '#d97757', // Claude terracotta — borders, headings, prompt
   accentSoft: '#e0a589',
+  ink: '#241f1c', // near-black warm — text sitting on an accent fill (pills)
   text: '#e8e6e3',
   dim: '#8c8782',
+  faint: '#5b5854', // hairlines / separators — quieter than dim
   success: '#7fb685',
   error: '#e06c6c',
   warn: '#d8a657',
@@ -27,6 +29,7 @@ export const c = {
   accentSoft: chalk.hex(COLORS.accentSoft),
   text: chalk.hex(COLORS.text),
   dim: chalk.hex(COLORS.dim),
+  faint: chalk.hex(COLORS.faint),
   success: chalk.hex(COLORS.success),
   error: chalk.hex(COLORS.error),
   warn: chalk.hex(COLORS.warn),
@@ -35,6 +38,9 @@ export const c = {
   bold: chalk.bold,
   italic: chalk.italic,
   inverse: chalk.inverse,
+  /** A filled "pill" badge: dark ink text on an accent background. */
+  pill: chalk.bgHex(COLORS.accent).hex(COLORS.ink).bold,
+  pillSoft: chalk.bgHex(COLORS.faint).hex(COLORS.text),
 }
 
 function detectUnicode(): boolean {
@@ -60,14 +66,20 @@ export const glyphs = UNICODE
       dot: '●',
       ring: '◌',
       tool: '⚒',
+      image: '🖼',
       spark: '✶',
+      sparkle: '✦',
       ellipsis: '…',
+      mdot: '·',
+      pointer: '▸',
       cornerTL: '╭',
       cornerTR: '╮',
       cornerBL: '╰',
       cornerBR: '╯',
       h: '─',
       v: '│',
+      info: 'ℹ',
+      warnSign: '▲',
     }
   : {
       bar: '|',
@@ -81,20 +93,26 @@ export const glyphs = UNICODE
       dot: 'o',
       ring: 'o',
       tool: '#',
+      image: '[img]',
       spark: '*',
+      sparkle: '*',
       ellipsis: '...',
+      mdot: '.',
+      pointer: '>',
       cornerTL: '+',
       cornerTR: '+',
       cornerBL: '+',
       cornerBR: '+',
       h: '-',
       v: '|',
+      info: 'i',
+      warnSign: '!',
     }
 
 export const SPINNER_FRAMES = UNICODE
   ? ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
   : ['-', '\\', '|', '/']
 
-/** A small pixel-art mascot for the welcome banner (kept ASCII-safe-ish). */
-export const MASCOT = ['  ▟██▙  ', '  █▖▗█  ', '  ▜██▛  ']
-export const MASCOT_ASCII = ['  ____  ', ' |o  o| ', ' |____| ']
+/** A small, tidy mascot for the welcome banner — a friendly terminal face. */
+export const MASCOT = ['╭──────╮', '│ ◠  ◠ │', '╰──┬───╯']
+export const MASCOT_ASCII = [' .----. ', ' | oo | ', " '--+--' "]

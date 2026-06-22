@@ -20,19 +20,43 @@ prompts for a browser login on some machines (e.g. Mac → Linux/Termux). `ccui`
 interactive experience over the token-only path: streaming output, visible plans, tool cards,
 model switching, native session resume, and post-turn diffs — with zero browser login.
 
-## Install
+## Install (run `ccui` from any repo)
+
+`ccui` is a global CLI — install it once and the `ccui` command works in **any
+directory**. The `bin` (`ccui` → `dist/cli.js`) only exists after a build, so
+build *before* linking:
 
 ```bash
+cd /path/to/ccui
 npm install      # install deps
-npm run build    # bundle to dist/cli.js
-npm link         # put `ccui` on your PATH
+npm run build    # bundle to dist/cli.js  (required before linking)
+npm link         # symlink `ccui` onto your PATH, globally
 ```
 
-Get a token (once) and export it:
+After `npm link`, `which ccui` resolves and you can `cd` into any project and run
+`ccui`. (Re-run `npm run build` after pulling changes; the symlink keeps pointing
+at `dist/cli.js`.) To remove it later: `npm unlink -g ccui`.
+
+> Prefer a one-shot global install instead of a dev symlink? `npm run build &&
+> npm install -g .` from the repo does the same thing.
+
+### Put the token in your environment
+
+`ccui` is token-only and reads `CLAUDE_CODE_OAUTH_TOKEN` from the environment, so
+**persist it in your shell profile** — then it's available in every repo without
+re-exporting:
 
 ```bash
-claude setup-token
-export CLAUDE_CODE_OAUTH_TOKEN=…
+claude setup-token                                   # get a token once
+echo 'export CLAUDE_CODE_OAUTH_TOKEN=…' >> ~/.bashrc  # or ~/.zshrc / fish config
+# reload: source ~/.bashrc   (new terminals pick it up automatically)
+```
+
+`claude` must also be on your PATH (`ccui` drives it). Verify the whole setup from
+an unrelated directory:
+
+```bash
+cd ~/some/other/repo && ccui --version
 ```
 
 ## Usage
@@ -59,6 +83,8 @@ is a command.
 | `/sessions` | list resumable sessions for this directory |
 | `/resume [id]` | resume a session; arg-less opens a picker |
 | `/new` | start a fresh session |
+| `/paste` | attach an image from the clipboard (alias `/image`; **Ctrl+V** also works) |
+| `/attach <path>` | attach an image file by path |
 | `/diff [full]` | show `git diff --stat` (or the full diff), colorized |
 | `/status` | model · mode · branch · session · cwd |
 | `/safe` · `/auto` | toggle interactive approval vs. autonomous mode |
@@ -67,7 +93,25 @@ is a command.
 | `/clear` | clear the scrollback |
 | `/exit` | quit |
 
-**Keys:** Esc interrupts a running turn · ↑/↓ recall prompt history · Ctrl+C exits.
+**Keys:** Esc interrupts a running turn · ↑/↓ recall prompt history · **Ctrl+V** pastes a
+clipboard image · Ctrl+C exits.
+
+### Images & screenshots
+
+Send screenshots to the agent just like in Claude Code:
+
+- **Paste from clipboard** — press **Ctrl+V** (or `/paste`) to grab a screenshot from the
+  system clipboard. Staged images show as chips above the input and are sent with your next
+  message.
+- **Drag or paste a file path** — type/paste a path ending in `.png` / `.jpg` / `.gif` /
+  `.webp` (e.g. drag an image into the terminal); ccui pulls it out of your prompt, attaches
+  it, and sends the rest as text.
+- **By path** — `/attach ./mockup.png`.
+
+Images are sent as base64 `image` content blocks on the user turn. Clipboard reads use the
+platform's native tools — `osascript` (macOS), `xclip`/`wl-paste` (Linux X11/Wayland), or
+`Get-Clipboard` (Windows); on Linux install **xclip** (X11) or **wl-clipboard** (Wayland).
+Images larger than ~3.75 MB are rejected (no resize step) to stay under the API limit.
 
 ## Modes
 
@@ -107,6 +151,7 @@ reconstructs history — the CLI persists transcripts at
 | `src/ui/*` | Message, ToolCard, StatusBar, Spinner, Diff, Select, PermissionPrompt, WelcomeBanner |
 | `src/session/*` | transcript listing (`/sessions`) + redacted markdown export (`/export`) |
 | `src/util/redact.ts` | masks the token / `sk-ant-*` / `Bearer` from every log & export |
+| `src/util/clipboard.ts` | clipboard/image-file reader (osascript/xclip/wl-paste/powershell) → base64 |
 | `scripts/spike.mjs` | protocol spike — confirms the CLI's behavior against a real token |
 
 ## Safety

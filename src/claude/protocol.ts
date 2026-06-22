@@ -28,6 +28,10 @@ export interface ToolUseBlock {
   name: string
   input: Record<string, unknown>
 }
+export interface ImageBlock {
+  type: 'image'
+  source: { type: 'base64'; media_type: string; data: string }
+}
 export interface ToolResultBlock {
   type: 'tool_result'
   tool_use_id: string
@@ -44,6 +48,7 @@ export type ContentBlock =
   | ThinkingBlock
   | ToolUseBlock
   | ToolResultBlock
+  | ImageBlock
   | UnknownBlock
 
 export interface Usage {
@@ -242,6 +247,11 @@ export function buildUserTurn(content: string | ContentBlock[]): UserTurnInput {
     message: { role: 'user', content },
     parent_tool_use_id: null,
   }
+}
+
+/** Build an image content block (base64) for a user turn. */
+export function buildImageBlock(mediaType: string, base64: string): ImageBlock {
+  return { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } }
 }
 
 /** Allow-decision response to a `can_use_tool` control request. */

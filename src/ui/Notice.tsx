@@ -3,10 +3,15 @@ import type React from 'react'
 import { c, glyphs } from './theme.js'
 
 export function Notice({ level, text }: { level: 'info' | 'warn' | 'error'; text: string }): React.ReactElement {
-  const color = level === 'error' ? c.error : level === 'warn' ? c.warn : c.dim
+  const color = level === 'error' ? c.error : level === 'warn' ? c.warn : c.faint
+  const icon = level === 'error' ? glyphs.cross : level === 'warn' ? glyphs.warnSign : glyphs.info
+  const body = level === 'info' ? c.dim(text) : color(text)
   return (
     <Box marginTop={1}>
-      <Text>{color(`${glyphs.bar} ${text}`)}</Text>
+      <Text>
+        {color(`${icon} `)}
+        {body}
+      </Text>
     </Box>
   )
 }

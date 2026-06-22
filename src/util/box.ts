@@ -52,7 +52,9 @@ export function drawPanel({ title, innerWidth, rows }: PanelOpts): string {
     if (title) {
       const label = ` ${title} `
       const labelW = stringWidth(label)
-      const remaining = Math.max(0, pad + 2 - 2 - labelW) // +2 gutters - corner math
+      // Total top width must equal the body width (pad + 4): corner + h + label
+      // + h.repeat(remaining) + corner = 3 + labelW + remaining ⇒ remaining = pad + 1 - labelW.
+      const remaining = Math.max(0, pad + 1 - labelW)
       return (
         c.accent(glyphs.cornerTL + glyphs.h) +
         c.accentBold(label) +

@@ -19,6 +19,12 @@ export interface CommandContext {
   status(): void
   interrupt(): void
   exportSession(): void
+  pasteImage(): void
+  attachImage(path: string): void
+  cost(): void
+  stats(): void
+  context(): void
+  copyLast(): void
 }
 
 export interface CommandSpec {
@@ -53,6 +59,22 @@ export const COMMANDS: CommandSpec[] = [
   { name: 'auto', desc: 'autonomous mode (no approval prompts)', run: (_a, c) => c.setMode('auto') },
   { name: 'interrupt', aliases: ['stop'], desc: 'stop the current turn', run: (_a, c) => c.interrupt() },
   { name: 'export', desc: 'write a redacted markdown transcript', run: (_a, c) => c.exportSession() },
+  { name: 'cost', desc: 'show cumulative cost for this session', run: (_a, c) => c.cost() },
+  { name: 'stats', desc: 'show token usage breakdown', run: (_a, c) => c.stats() },
+  { name: 'context', desc: 'show context-window usage', run: (_a, c) => c.context() },
+  { name: 'copy', aliases: ['yank'], desc: "copy the last assistant reply to the clipboard", run: (_a, c) => c.copyLast() },
+  {
+    name: 'paste',
+    aliases: ['image', 'img'],
+    desc: 'attach an image from the clipboard (⌃V also works)',
+    run: (_a, c) => c.pasteImage(),
+  },
+  {
+    name: 'attach',
+    usage: '/attach <path>',
+    desc: 'attach an image file by path',
+    run: (a, c) => (a[0] ? c.attachImage(a.join(' ')) : c.notice('warn', 'usage: /attach <path>')),
+  },
 ]
 
 const BY_NAME = new Map<string, CommandSpec>()

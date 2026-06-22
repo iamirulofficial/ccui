@@ -22,13 +22,15 @@ export function WelcomeBanner({ width, version, model, permissionMode, cwd }: We
   const inner = Math.max(30, Math.min(width - 4, 96))
   const mascot = UNICODE ? MASCOT : MASCOT_ASCII
 
+  const cmd = (s: string): string => c.accent(s)
+  const arrow = c.faint(`${glyphs.pointer} `)
   const tips = [
     c.accentBold('Getting started'),
-    c.dim(`${glyphs.bullet} type a task — `) + c.text('"analyze this repo"'),
-    c.dim(`${glyphs.bullet} `) + c.text('/help') + c.dim(' commands  ') + c.text('/model') + c.dim(' switch model'),
-    c.dim(`${glyphs.bullet} `) + c.text('/safe') + c.dim(' approve each action  ') + c.text('/sessions') + c.dim(' resume'),
+    arrow + c.dim('type a task   ') + c.text('"analyze this repo"'),
+    arrow + cmd('/help') + c.dim(' commands') + c.faint('    ') + cmd('/model') + c.dim(' switch model'),
+    arrow + cmd('/safe') + c.dim(' step through') + c.faint('   ') + cmd('/sessions') + c.dim(' resume'),
     '',
-    c.accentSoft(`${glyphs.spark} token-only · no browser login`),
+    c.accentSoft(`${glyphs.spark} token-only`) + c.faint(`   ${glyphs.mdot}   `) + c.dim('no browser login'),
   ]
 
   const modeLabel = permissionMode === 'bypassPermissions' ? 'auto' : permissionMode
@@ -40,13 +42,14 @@ export function WelcomeBanner({ width, version, model, permissionMode, cwd }: We
     const rightW = inner - leftW - gap
     const left = [
       c.bold(c.text('Welcome to ') + c.accentBold('ccui')),
+      c.faint('terminal cockpit for claude'),
       '',
-      c.accent(mascot[0] ?? ''),
-      c.accent(mascot[1] ?? ''),
-      c.accent(mascot[2] ?? ''),
+      c.accentSoft(mascot[0] ?? ''),
+      c.accentSoft(mascot[1] ?? ''),
+      c.accentSoft(mascot[2] ?? ''),
       '',
-      c.dim(`${model} · ${modeLabel} mode`),
-      c.dim(shortCwd(cwd)),
+      c.accentSoft(`${glyphs.sparkle} `) + c.text(model) + c.faint(`  ${glyphs.mdot}  `) + c.text(`${modeLabel} mode`),
+      c.faint(shortCwd(cwd)),
     ]
     const n = Math.max(left.length, tips.length)
     rows = []
@@ -57,8 +60,9 @@ export function WelcomeBanner({ width, version, model, permissionMode, cwd }: We
     // Narrow (Termux): stack single column.
     rows = [
       c.bold(c.text('Welcome to ') + c.accentBold('ccui')),
-      c.dim(`${model} · ${modeLabel} mode`),
-      c.dim(shortCwd(cwd)),
+      c.faint('terminal cockpit for claude'),
+      c.accentSoft(`${glyphs.sparkle} `) + c.text(model) + c.faint(`  ${glyphs.mdot}  `) + c.text(`${modeLabel} mode`),
+      c.faint(shortCwd(cwd)),
       '',
       ...tips,
     ]

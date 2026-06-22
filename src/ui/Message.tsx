@@ -1,15 +1,30 @@
 import { Box, Text } from 'ink'
 import type React from 'react'
 import { renderMarkdown } from '../util/markdown.js'
+import { formatBytes } from '../util/clipboard.js'
+import type { AttachmentMeta } from './types.js'
 import { c, glyphs } from './theme.js'
 
-export function UserMessage({ text }: { text: string }): React.ReactElement {
+export function UserMessage({
+  text,
+  attachments,
+}: { text: string; attachments?: AttachmentMeta[] }): React.ReactElement {
   return (
-    <Box flexDirection="row" marginTop={1}>
-      <Text>{c.accentBold(`${glyphs.chevron} `)}</Text>
-      <Box flexGrow={1}>
-        <Text>{c.text(text)}</Text>
+    <Box flexDirection="column" marginTop={1}>
+      <Box flexDirection="row">
+        <Text>{c.accentBold(`${glyphs.chevron} `)}</Text>
+        <Box flexGrow={1}>
+          <Text>{c.text(text || c.dim('(image)'))}</Text>
+        </Box>
       </Box>
+      {attachments?.length ? (
+        <Box flexDirection="row" marginLeft={2} flexWrap="wrap">
+          {attachments.map((a, i) => (
+            // eslint-disable-next-line react/no-array-index-key
+            <Text key={i}>{c.tool(`${glyphs.image} ${a.label} `) + c.dim(`(${formatBytes(a.bytes)})  `)}</Text>
+          ))}
+        </Box>
+      ) : null}
     </Box>
   )
 }

@@ -14,8 +14,12 @@ function ts(): string {
 
 function itemToMarkdown(item: Item): string {
   switch (item.kind) {
-    case 'user':
-      return `\n### › ${redact(item.text)}\n`
+    case 'user': {
+      const imgs = item.attachments?.length
+        ? ` _[${item.attachments.map((a) => a.label).join(', ')}]_`
+        : ''
+      return `\n### › ${redact(item.text)}${imgs}\n`
+    }
     case 'assistant':
       return `\n${redact(item.text)}\n`
     case 'thinking':

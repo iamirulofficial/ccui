@@ -9,6 +9,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import {
+  type ContentBlock,
   type ControlRequestMessage,
   type ControlResponseMessage,
   type StreamMessage,
@@ -132,7 +133,7 @@ export class ClaudeProcess extends EventEmitter {
   }
 
   /** Send a user turn (NDJSON). Safe to call mid-turn; the CLI serializes. */
-  writeUserTurn(content: string): void {
+  writeUserTurn(content: string | ContentBlock[]): void {
     this.writeRaw(buildUserTurn(content))
   }
 

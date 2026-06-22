@@ -1,6 +1,13 @@
+/** A lightweight descriptor of an image attached to a user turn (no base64). */
+export interface AttachmentMeta {
+  label: string
+  mediaType: string
+  bytes: number
+}
+
 /** Renderable conversation items held in App state and printed in scrollback. */
 export type Item =
-  | { kind: 'user'; id: string; text: string }
+  | { kind: 'user'; id: string; text: string; attachments?: AttachmentMeta[] }
   | { kind: 'assistant'; id: string; text: string }
   | { kind: 'thinking'; id: string; text: string }
   | {
